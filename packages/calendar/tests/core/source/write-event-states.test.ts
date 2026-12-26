@@ -4,6 +4,7 @@ import type { EventStateInsertRow } from "../../../src/core/source/write-event-s
 import {
   buildEventStateInsertRow,
   insertEventStatesWithConflictResolution,
+  updateEventStatesInPlace,
 } from "../../../src/core/source/write-event-states";
 
 const withoutPlaceholders = {
@@ -188,5 +189,32 @@ describe("insertEventStatesWithConflictResolution", () => {
       eventStatesTable.endTime,
     ]);
     expect(legacyNonRecurringCall?.conflictConfig.targetWhere).toBeDefined();
+  });
+});
+
+describe("updateEventStatesInPlace", () => {
+  it("rewrites each stored row with the event's new slot and content", async () => {
+    const writes: { set: Record<string, unknown>; table: unknown }[] = [];
+    const database = {
+      update: (table: unknown) => ({
+        set: (set: Record<string, unknown>) => ({
+          where: () => {
+            writes.push({ set, table });
+            return Promise.resolve();
+          },
+        }),
+      }),
+    };
+    const startTime = new Date("2026-03-16T12:00:00.000Z");
+    const endTime = new Date("2026-03-16T13:00:00.000Z");
+
+    await updateEventStatesInPlace(database, "calendar-1", [
+      { event: { endTime, startTime, title: "Moved", uid: "uid-1" }, id: "state-1" },
+    ]);
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.table).toBe(eventStatesTable);
+    expect(writes[0]?.set).toMatchObject({ endTime, sourceEventUid: "uid-1", startTime, title: "Moved" });
+    expect(writes[0]?.set).not.toHaveProperty("calendarId");
   });
 });
