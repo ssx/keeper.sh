@@ -128,6 +128,9 @@ class InMemoryEventStateStore {
     for (const id of changes.deletes) {
       this.rows.delete(id);
     }
+    for (const { event, id } of changes.updates ?? []) {
+      this.rows.set(id, toStoredRow(id, event));
+    }
     for (const event of changes.inserts) {
       const id = `event-state-${this.nextId++}`;
       this.rows.set(id, toStoredRow(id, event));

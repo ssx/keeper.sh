@@ -273,6 +273,34 @@ describe("ingestSource", () => {
     expect(flushCapture[0]?.deletes[0]).toBe("state-1");
   });
 
+  it("updates a rescheduled snapshot event in place so its stored row keeps its id", async () => {
+    /*
+     * An ICS feed reports no provider id, so a stored row is found by uid and slot.
+     * Deleting the old slot and inserting the new one hands the event a new row id,
+     * and every destination then sees a cancellation and an unrelated new event.
+     */
+    const { ingestSource } = await import("../../../src/core/sync-engine/ingest");
+    const original = makeSourceEvent("uid-1", new Date("2026-03-15T09:00:00Z"), new Date("2026-03-15T10:00:00Z"));
+    const moved = makeSourceEvent("uid-1", new Date("2026-03-16T12:00:00Z"), new Date("2026-03-16T13:00:00Z"));
+    const flushCapture: IngestionChanges[] = [];
+    const emittedEvents: Record<string, unknown>[] = [];
+
+    const result = await ingestSource({
+      calendarId: "cal-1",
+      fetchEvents: () => Promise.resolve({ events: [moved] }),
+      flush: (changes) => { flushCapture.push(changes); return Promise.resolve(); },
+      onIngestEvent: (event) => { emittedEvents.push(event); },
+      readExistingEvents: () => Promise.resolve([toExistingEvent("state-1", original)]),
+    });
+
+    expect(flushCapture).toHaveLength(1);
+    expect(flushCapture[0]?.updates).toEqual([{ event: moved, id: "state-1" }]);
+    expect(flushCapture[0]?.inserts).toEqual([]);
+    expect(flushCapture[0]?.deletes).toEqual([]);
+    expect(result).toEqual({ eventsAdded: 1, eventsRemoved: 1 });
+    expect(emittedEvents[0]?.["events.rescheduled"]).toBe(1);
+  });
+
   it("upserts a moved delta event without deleting its stable provider row", async () => {
     const { ingestSource } = await import("../../../src/core/sync-engine/ingest");
     const existingEvent: ExistingEvent = {

@@ -1,8 +1,9 @@
 import { eventStatesTable } from "@keeper.sh/database/schema";
-import { isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { IcsExceptionDates, IcsRecurrenceRule } from "ts-ics";
 import type { SourceEvent } from "../types";
+import type { SourceEventUpdate } from "./event-diff";
 import { serializeEventConference } from "../events/conference";
 import { serializeStoredIcsRecurrenceRule } from "../events/stored-recurrence";
 import { adoptPlaceholderIds, removeIngestedPlaceholders } from "./user-event-placeholders";
@@ -193,5 +194,34 @@ const insertEventStatesWithConflictResolution = async (
   }
 };
 
-export { buildEventStateInsertRow, insertEventStatesWithConflictResolution };
-export type { EventStateInsertRow, EventStateInsertClient };
+interface EventStateUpdateClient {
+  update: (table: typeof eventStatesTable) => {
+    set: (values: Omit<EventStateInsertRow, "calendarId">) => {
+      where: (condition: SQL | undefined) => PromiseLike<unknown>;
+    };
+  };
+}
+
+// A rescheduled event keeps its row, and with it the id every destination mapping points at.
+const updateEventStatesInPlace = async (
+  database: EventStateUpdateClient,
+  calendarId: string,
+  updates: SourceEventUpdate[],
+  onStatement?: () => void,
+): Promise<void> => {
+  for (const { event, id } of updates) {
+    const { calendarId: _calendarId, ...values } = buildEventStateInsertRow(calendarId, event);
+    onStatement?.();
+    await database
+      .update(eventStatesTable)
+      .set(values)
+      .where(and(eq(eventStatesTable.calendarId, calendarId), eq(eventStatesTable.id, id)));
+  }
+};
+
+export {
+  buildEventStateInsertRow,
+  insertEventStatesWithConflictResolution,
+  updateEventStatesInPlace,
+};
+export type { EventStateInsertRow, EventStateInsertClient, EventStateUpdateClient };

@@ -3,6 +3,7 @@ import type { SourceEvent } from "../../../src/core/types";
 import {
   buildSourceEventsToAdd,
   buildSourceEventStateIdsToRemove,
+  pairRescheduledSourceEvents,
   type ExistingSourceEventState,
 } from "../../../src/core/source/event-diff";
 
@@ -556,5 +557,76 @@ describe("source event diff", () => {
 
     expect(eventsToAdd).toHaveLength(1);
     expect(eventsToAdd[0]?.title).toBe("New title");
+  });
+
+  it("pairs a rescheduled event with its stored row when the source reports no provider id", () => {
+    const stored = createExistingEvent({});
+    const moved = createIncomingEvent({
+      endTime: new Date("2026-03-12T09:00:00.000Z"),
+      startTime: new Date("2026-03-12T08:00:00.000Z"),
+    });
+
+    expect(pairRescheduledSourceEvents([stored], [moved], [stored.id])).toEqual([
+      { event: moved, id: stored.id },
+    ]);
+  });
+
+  it("does not pair when a uid has more than one removed or added event", () => {
+    const first = createExistingEvent({});
+    const second = createExistingEvent({
+      endTime: new Date("2026-03-18T20:00:00.000Z"),
+      id: "existing-id-2",
+      startTime: new Date("2026-03-18T19:00:00.000Z"),
+    });
+    const moved = createIncomingEvent({
+      endTime: new Date("2026-03-12T09:00:00.000Z"),
+      startTime: new Date("2026-03-12T08:00:00.000Z"),
+    });
+    const alsoMoved = createIncomingEvent({
+      endTime: new Date("2026-03-19T09:00:00.000Z"),
+      startTime: new Date("2026-03-19T08:00:00.000Z"),
+    });
+
+    expect(pairRescheduledSourceEvents([first, second], [moved], [first.id, second.id])).toEqual([]);
+    expect(pairRescheduledSourceEvents([first], [moved, alsoMoved], [first.id])).toEqual([]);
+  });
+
+  it("does not pair onto a slot another stored row already holds", () => {
+    const leaving = createExistingEvent({});
+    const staying = createExistingEvent({
+      endTime: new Date("2026-03-12T09:00:00.000Z"),
+      id: "existing-id-2",
+      startTime: new Date("2026-03-12T08:00:00.000Z"),
+    });
+    const retitled = createIncomingEvent({
+      endTime: staying.endTime,
+      startTime: staying.startTime,
+      title: "New title",
+    });
+
+    expect(pairRescheduledSourceEvents([leaving, staying], [retitled], [leaving.id])).toEqual([]);
+  });
+
+  it("does not pair provider-backed events or recurrence overrides", () => {
+    const stored = createExistingEvent({});
+    const override = createExistingEvent({
+      id: "existing-id-2",
+      recurrenceId: new Date("2026-03-11T19:00:00.000Z"),
+    });
+    const moved = {
+      endTime: new Date("2026-03-12T09:00:00.000Z"),
+      startTime: new Date("2026-03-12T08:00:00.000Z"),
+    };
+
+    expect(pairRescheduledSourceEvents(
+      [stored],
+      [createIncomingEvent({ ...moved, sourceEventId: "provider-id-1" })],
+      [stored.id],
+    )).toEqual([]);
+    expect(pairRescheduledSourceEvents(
+      [override],
+      [createIncomingEvent({ ...moved, recurrenceId: new Date("2026-03-11T19:00:00.000Z") })],
+      [override.id],
+    )).toEqual([]);
   });
 });

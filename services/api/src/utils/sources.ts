@@ -10,6 +10,7 @@ import {
   buildEventStateInsertRow,
   ingestSource,
   insertEventStatesWithConflictResolution,
+  updateEventStatesInPlace,
   selectIngestWideEventFields,
   withSourceIngestLock,
 } from "@keeper.sh/calendar";
@@ -81,6 +82,10 @@ const createIngestionPersistenceTransaction = (calendarId: string) =>
                 inArray(eventStatesTable.id, changes.deletes),
               ),
             );
+        }
+
+        if (changes.updates && changes.updates.length > 0) {
+          await updateEventStatesInPlace(transaction, calendarId, changes.updates);
         }
 
         if (changes.inserts.length > 0) {

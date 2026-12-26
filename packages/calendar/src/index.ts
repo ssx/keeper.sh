@@ -306,6 +306,7 @@ export {
 export {
   buildEventStateInsertRow,
   insertEventStatesWithConflictResolution,
+  updateEventStatesInPlace,
   type EventStateInsertRow,
   type EventStateInsertClient,
 } from "./core/source/write-event-states";

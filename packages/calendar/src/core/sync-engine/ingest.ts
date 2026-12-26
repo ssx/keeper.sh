@@ -9,7 +9,9 @@ import { overlapsTimeWindow } from "../events/time-range";
 import {
   buildSourceEventsToAdd,
   buildSourceEventStateIdsToRemove,
+  pairRescheduledSourceEvents,
 } from "../source/event-diff";
+import type { ExistingSourceEventState, SourceEventUpdate } from "../source/event-diff";
 import {
   buildInvalidStoredEventIdsToRemove,
   parseStoredSourceEventStatesRecoveringInvalid,
@@ -80,6 +82,7 @@ interface FetchEventsResult {
 interface IngestionChanges {
   inserts: SourceEvent[];
   deletes: string[];
+  updates?: SourceEventUpdate[];
   snapshot?: CalendarSnapshotChange;
   syncToken?: string | null;
   coverage?: FetchEventsResult["coverage"];
@@ -164,6 +167,30 @@ const getNonRecurringStoredEventIdsOutsideWindow = (
     }
   }
   return eventIds;
+};
+
+const buildEventChanges = (
+  existingEvents: ExistingSourceEventState[],
+  eventsToAdd: SourceEvent[],
+  eventStateIdsToRemove: string[],
+): { changes: IngestionChanges; rescheduledCount: number } => {
+  const updates = pairRescheduledSourceEvents(existingEvents, eventsToAdd, eventStateIdsToRemove);
+  if (updates.length === 0) {
+    return {
+      changes: { inserts: eventsToAdd, deletes: eventStateIdsToRemove },
+      rescheduledCount: 0,
+    };
+  }
+  const updatedEvents = new Set(updates.map(({ event }) => event));
+  const updatedIds = new Set(updates.map(({ id }) => id));
+  return {
+    changes: {
+      inserts: eventsToAdd.filter((event) => !updatedEvents.has(event)),
+      deletes: eventStateIdsToRemove.filter((id) => !updatedIds.has(id)),
+      updates,
+    },
+    rescheduledCount: updates.length,
+  };
 };
 
 type CurrencyProbeResult = "current" | "currency-unconfirmed" | "superseded";
@@ -404,10 +431,13 @@ const ingestSource = async (options: IngestSourceOptions): Promise<IngestionResu
         return EMPTY_RESULT;
       }
 
-      const changes: IngestionChanges = {
-        inserts: eventsToAdd,
-        deletes: eventStateIdsToRemove,
-      };
+      /*
+       * A rescheduled event is still counted as one added and one removed: that is
+       * what the source diff saw, and it is what tells the caller a push is due.
+       */
+      const { changes, rescheduledCount } = measureDiff(() =>
+        buildEventChanges(existingEvents, eventsToAdd, eventStateIdsToRemove));
+      wideEvent["events.rescheduled"] = rescheduledCount;
 
       if (typeof fetchResult.nextSyncToken === "string") {
         changes.syncToken = fetchResult.nextSyncToken;

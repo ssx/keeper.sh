@@ -300,10 +300,83 @@ const buildSourceEventStateIdsToRemove = (
     .map((existingEvent) => existingEvent.id);
 };
 
+interface SourceEventUpdate {
+  event: SourceEvent;
+  id: string;
+}
+
+const groupByUid = <TEvent>(
+  events: TEvent[],
+  readUid: (event: TEvent) => string | null,
+): Map<string, TEvent[]> => {
+  const groups = new Map<string, TEvent[]>();
+  for (const event of events) {
+    const uid = readUid(event);
+    if (uid === null) {
+      continue;
+    }
+    const group = groups.get(uid) ?? [];
+    group.push(event);
+    groups.set(uid, group);
+  }
+  return groups;
+};
+
+/*
+ * A source with no provider id finds a stored row by uid and slot, so a rescheduled
+ * event reads as one removal and one unrelated addition. The replacement row gets a
+ * new id, every mapping to the old row is orphaned, and each destination deletes its
+ * copy and creates another instead of moving it. A uid that loses exactly one row and
+ * gains exactly one event in the same diff is that one event moving, so its row is
+ * rewritten in place and keeps its id.
+ */
+const pairRescheduledSourceEvents = (
+  existingEvents: ExistingSourceEventState[],
+  eventsToAdd: SourceEvent[],
+  eventStateIdsToRemove: string[],
+): SourceEventUpdate[] => {
+  const removedIds = new Set(eventStateIdsToRemove);
+  const removedByUid = groupByUid(
+    existingEvents.filter((event) =>
+      removedIds.has(event.id) && !event.sourceEventId && !event.recurrenceId),
+    (event) => event.sourceEventUid,
+  );
+  const addedByUid = groupByUid(
+    eventsToAdd.filter((event) => !event.sourceEventId && !event.recurrenceId),
+    (event) => event.uid,
+  );
+  // The slot is unique per calendar, so a row cannot move onto one another row holds.
+  const occupiedSlots = new Set(
+    existingEvents.flatMap((event) => {
+      if (event.sourceEventUid === null) {
+        return [];
+      }
+      return [resolveExistingSourceEventInstanceKey(event)];
+    }),
+  );
+
+  const updates: SourceEventUpdate[] = [];
+  for (const [uid, removed] of removedByUid) {
+    const added = addedByUid.get(uid) ?? [];
+    const [removedEvent] = removed;
+    const [addedEvent] = added;
+    if (removed.length !== 1 || added.length !== 1 || !removedEvent || !addedEvent) {
+      continue;
+    }
+    if (occupiedSlots.has(buildSourceEventInstanceKey(addedEvent))) {
+      continue;
+    }
+    updates.push({ event: addedEvent, id: removedEvent.id });
+  }
+
+  return updates;
+};
+
 export {
   buildSourceEventIdentityKey,
   buildSourceEventsToAdd,
   buildSourceEventStateIdsToRemove,
+  pairRescheduledSourceEvents,
 };
-export type { SourceEventDiffOptions };
+export type { SourceEventDiffOptions, SourceEventUpdate };
 export type { ExistingSourceEventState } from "./stored-event-state";

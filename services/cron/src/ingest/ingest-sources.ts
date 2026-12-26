@@ -2,6 +2,7 @@ import {
   ingestSource,
   allSettledGroupedWithConcurrency,
   insertEventStatesWithConflictResolution,
+  updateEventStatesInPlace,
   buildEventStateInsertRow,
   createGoogleTokenRefresher,
   createMicrosoftTokenRefresher,
@@ -483,6 +484,18 @@ const createIngestionPersistenceTransaction = (
             transaction,
             calendarId,
             changes.deletes,
+            () => { ledger.writeCount += 1; },
+          ));
+          signal.throwIfAborted();
+        }
+
+        if (changes.updates && changes.updates.length > 0) {
+          const { updates } = changes;
+          await setRemainingStatementTimeout();
+          await measureLedgerWrite(ledger, () => updateEventStatesInPlace(
+            transaction,
+            calendarId,
+            updates,
             () => { ledger.writeCount += 1; },
           ));
           signal.throwIfAborted();
