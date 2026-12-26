@@ -22,6 +22,7 @@ import {
   CONFERENCE_STAND_IN,
   restoreConferenceProperties,
 } from "../../../ics/utils/conference-property";
+import { rejoinFoldedSurrogatePairs } from "../../../ics/utils/fold-surrogate-pairs";
 import { resolveIsAllDayEvent } from "../../../core/events/all-day";
 import {
   assertNoUnsupportedRecurrenceDates,
@@ -108,9 +109,9 @@ const eventToICalString = (event: MaterializedSyncableEvent, uid: string): strin
     ...(timezones.length > 0 && { timezones }),
   };
 
-  return restoreConferenceProperties(
+  return rejoinFoldedSurrogatePairs(restoreConferenceProperties(
     generateIcsCalendar(calendar, { nonStandard: WRITTEN_NON_STANDARD_VALUES }),
-  );
+  ));
 };
 
 interface ParsedCalendarEvent {
